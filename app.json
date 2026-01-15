@@ -2,6 +2,7 @@
   "expo": {
     "name": "dead-man-switch",
     "slug": "dead-man-switch",
+    "scheme": "deadmanswitch",  // <-- THÊM DÒNG NÀY
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -16,6 +17,8 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.appalive.safetycheck",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
@@ -25,6 +28,10 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-notifications"
+    ]
   }
 }

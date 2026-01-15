@@ -1,3 +1,14 @@
+.env
+.env.*
+node_modules/
+.expo/
+.expo-shared/
+dist/
+build/
+coverage/
+*.log
+*.tmp
+*.DS_Store
 # Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
 
 # dependencies

@@ -1,0 +1,659 @@
+Project Structure (app/ recursive)
+app/
+  _layout.tsx
+  (auth)/
+    login.tsx
+  (tabs)/
+    _layout.tsx
+    home.tsx
+    index.tsx
+    settings.tsx
+  auth/
+    callback.tsx
+  index.tsx
+
+app.json
+{
+  "expo": {
+    "name": "dead-man-switch",
+    "slug": "dead-man-switch",
+    "scheme": "deadmanswitch",  // <-- THÊM DÒNG NÀY
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.appalive.safetycheck",
+      "googleServicesFile": "./google-services.json",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "edgeToEdgeEnabled": true,
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-notifications"
+    ]
+  }
+}
+
+app/_layout.tsx
+import "../global.css";
+import { Stack, useRouter, useSegments } from "expo-router";
+import { useEffect, useRef, useState } from "react";
+import { Platform, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeOut,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
+import { Feather } from "@expo/vector-icons";
+import Constants from "expo-constants";
+import * as Notifications from "expo-notifications";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { AuthProvider, useAuth } from "../ctx/AuthContext";
+import { supabase } from "../lib/supabase";
+
+function RootLayoutNav() {
+  const { session, loading } = useAuth();
+  const segments = useSegments();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (loading) return;
+    if (!segments[0]) return;
+
+    const inAuthGroup = segments[0] === "(auth)";
+    const inTabsGroup = segments[0] === "(tabs)";
+
+    if (!session && !inAuthGroup && segments[0] !== "index") {
+      // User is not logged in and not on login screen
+      router.replace("/");
+    } else if (session && segments[0] === "index") {
+      // User is logged in but on login screen
+      router.replace("/(tabs)/home");
+    }
+  }, [session, loading, segments, router]);
+
+  return (
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="index" />
+      <Stack.Screen name="auth/callback" />
+      <Stack.Screen name="(auth)/login" />
+      <Stack.Screen name="(tabs)" />
+      {/* Thêm dòng này để chắc chắn Router nhận diện */}
+      <Stack.Screen name="auth" options={{ headerShown: false }} />
+    </Stack>
+  );
+}
+
+async function registerForPushNotificationsAsync() {
+  const { status: existingStatus } = await Notifications.getPermissionsAsync();
+  let finalStatus = existingStatus;
+
+  if (existingStatus !== "granted") {
+    const { status } = await Notifications.requestPermissionsAsync();
+    finalStatus = status;
+  }
+
+  if (finalStatus !== "granted") {
+    return null;
+  }
+
+  if (Platform.OS === "android") {
+    await Notifications.setNotificationChannelAsync("default", {
+      name: "default",
+      importance: Notifications.AndroidImportance.DEFAULT,
+    });
+  }
+
+  const projectId =
+    Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
+
+  if (!projectId) {
+    console.warn("No EAS projectId found. Skipping push token registration.");
+    return null;
+  }
+
+  const tokenResponse = await Notifications.getExpoPushTokenAsync({ projectId });
+  return tokenResponse.data;
+}
+
+function PushNotificationRegistrar() {
+  const { session } = useAuth();
+  const hasRegistered = useRef(false);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const register = async () => {
+      if (!session?.user || hasRegistered.current) return;
+
+      const token = await registerForPushNotificationsAsync();
+      if (!token || !isMounted) return;
+
+      const { error } = await supabase
+        .from("profiles")
+        .update({ expo_push_token: token })
+        .eq("id", session.user.id);
+
+      if (error) {
+        console.error("Failed to save push token:", error);
+        return;
+      }
+
+      hasRegistered.current = true;
+    };
+
+    register();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [session?.user]);
+
+  return null;
+}
+
+export default function RootLayout() {
+  const [isReady, setIsReady] = useState(false);
+  const progress = useSharedValue(0);
+  const { width } = useWindowDimensions();
+  const progressBarWidth = Math.min(width * 0.7, 320);
+
+  useEffect(() => {
+    progress.value = withTiming(1, {
+      duration: 2500,
+      easing: Easing.bezier(0.25, 0.1, 0.25, 1),
+    });
+
+    const timer = setTimeout(() => setIsReady(true), 2500);
+    return () => clearTimeout(timer);
+  }, [progress]);
+
+  const progressStyle = useAnimatedStyle(() => ({
+    width: progress.value * progressBarWidth,
+  }));
+
+  if (!isReady) {
+    return (
+      <View style={styles.splashRoot}>
+        <Animated.View
+          entering={FadeIn}
+          exiting={FadeOut}
+          style={styles.splashContainer}
+        >
+          <Feather name="activity" size={72} color="#34C759" />
+          <Text style={styles.splashTitle}>AppAlive</Text>
+          <View style={[styles.progressTrack, { width: progressBarWidth }]}>
+            <Animated.View style={[styles.progressFill, progressStyle]} />
+          </View>
+          <Text style={styles.splashSubtitle}>Securing connection...</Text>
+        </Animated.View>
+      </View>
+    );
+  }
+
+  return (
+    <AuthProvider>
+      <SafeAreaProvider>
+        <PushNotificationRegistrar />
+        <RootLayoutNav />
+      </SafeAreaProvider>
+    </AuthProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  splashRoot: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  splashContainer: {
+    alignItems: "center",
+  },
+  splashTitle: {
+    marginTop: 16,
+    fontSize: 28,
+    fontWeight: "700",
+    color: "#000000",
+    letterSpacing: -0.3,
+  },
+  progressTrack: {
+    marginTop: 24,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "#F2F2F7",
+    overflow: "hidden",
+  },
+  progressFill: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    bottom: 0,
+    borderRadius: 3,
+    backgroundColor: "#34C759",
+  },
+  splashSubtitle: {
+    marginTop: 14,
+    fontSize: 13,
+    color: "#8E8E93",
+    fontWeight: "500",
+  },
+});
+
+app/index.tsx
+import React, { useState } from 'react';
+import { View, Text, TextInput, TouchableOpacity, Alert, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet } from 'react-native';
+import { AntDesign } from '@expo/vector-icons';
+import * as Linking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
+import { supabase } from '../lib/supabase';
+import { useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+WebBrowser.maybeCompleteAuthSession();
+
+export default function LoginScreen() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [oauthLoading, setOauthLoading] = useState(false);
+  const router = useRouter();
+
+  async function handleSignUp() {
+    if (!email || !password) {
+      Alert.alert('Error', 'Please fill in all fields');
+      return;
+    }
+
+    if (password.length < 6) {
+      Alert.alert('Error', 'Password must be at least 6 characters');
+      return;
+    }
+
+    setLoading(true);
+    const { data, error } = await supabase.auth.signUp({ email, password });
+    
+    if (error) {
+      Alert.alert('Error', error.message);
+      setLoading(false);
+    } else {
+      // Create profile in Supabase
+      if (data.user) {
+        const { error: profileError } = await supabase
+          .from('profiles')
+          .insert({
+            id: data.user.id,
+            email: data.user.email,
+            checkin_period_hours: 24,
+            status: 'active',
+          });
+
+        if (profileError) {
+          console.error('Error creating profile:', profileError);
+        }
+      }
+      
+      setLoading(false);
+      router.replace('/(tabs)/home');
+    }
+  }
+
+  async function handleSignIn() {
+    if (!email || !password) {
+      Alert.alert('Error', 'Please fill in all fields');
+      return;
+    }
+
+    setLoading(true);
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    
+    if (error) {
+      Alert.alert('Error', error.message);
+      setLoading(false);
+    } else {
+      setLoading(false);
+      router.replace('/(tabs)/home');
+    }
+  }
+
+  async function handleGoogleLogin() {
+    if (oauthLoading) return;
+
+    setOauthLoading(true);
+    try {
+      const redirectUrl = Linking.createURL('/auth/callback');
+      console.log('Redirect URL:', redirectUrl);
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: redirectUrl },
+      });
+
+      if (error) {
+        Alert.alert('Error', error.message);
+        return;
+      }
+
+      if (data?.url) {
+        const result = await WebBrowser.openAuthSessionAsync(data.url, redirectUrl);
+        if (result.type === 'success' && result.url) {
+          const { data: sessionData, error: sessionError } = await supabase.auth.getSessionFromUrl({
+            url: result.url,
+            storeSession: true,
+          });
+
+          if (sessionError) {
+            Alert.alert('Error', sessionError.message);
+            return;
+          }
+
+          if (sessionData.session) {
+            router.replace('/(tabs)/home');
+          }
+        }
+      }
+    } catch (err) {
+      console.error('Google OAuth error:', err);
+      Alert.alert('Error', 'Unable to sign in with Google');
+    } finally {
+      setOauthLoading(false);
+    }
+  }
+
+  const isBusy = loading || oauthLoading;
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.keyboardView}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.container}>
+            {/* Logo and Title Section */}
+            <View style={styles.header}>
+              <Text style={styles.title}>Welcome Back</Text>
+              <Text style={styles.subtitle}>Sign in to continue</Text>
+            </View>
+            
+            {/* Form Section */}
+            <View style={styles.form}>
+              {/* Email Input */}
+              <View style={styles.inputGroup}>
+                <Text style={styles.label}>Email</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Enter your email"
+                  placeholderTextColor="#A1A1AA"
+                  value={email}
+                  onChangeText={setEmail}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  autoComplete="email"
+                  editable={!loading}
+                />
+              </View>
+              
+              {/* Password Input */}
+              <View style={styles.inputGroup}>
+                <Text style={styles.label}>Password</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Enter your password"
+                  placeholderTextColor="#A1A1AA"
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoComplete="password"
+                  editable={!loading}
+                />
+              </View>
+
+              {/* Sign In Button */}
+              <TouchableOpacity
+                style={[styles.primaryButton, isBusy && styles.buttonDisabled]}
+                onPress={handleSignIn}
+                disabled={isBusy}
+                activeOpacity={0.8}
+              >
+                {loading ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={styles.primaryButtonText}>Sign In</Text>
+                )}
+              </TouchableOpacity>
+
+              <View style={styles.separatorRow}>
+                <Text style={styles.separatorText}>or continue with</Text>
+              </View>
+
+              <TouchableOpacity
+                style={[styles.googleButton, isBusy && styles.buttonDisabled]}
+                onPress={handleGoogleLogin}
+                disabled={isBusy}
+                activeOpacity={0.8}
+              >
+                {oauthLoading ? (
+                  <ActivityIndicator color="#000000" size="small" />
+                ) : (
+                  <View style={styles.googleButtonContent}>
+                    <AntDesign name="google" size={18} color="#000000" />
+                    <Text style={styles.googleButtonText}>Google</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+
+              {/* Sign Up Button */}
+              <TouchableOpacity
+                style={[styles.secondaryButton, isBusy && styles.buttonDisabled]}
+                onPress={handleSignUp}
+                disabled={isBusy}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.secondaryButtonText}>
+                  New here? <Text style={styles.secondaryButtonAccent}>Create an account</Text>
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  keyboardView: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
+  },
+  container: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'stretch',
+    paddingHorizontal: 24,
+    paddingVertical: 48,
+  },
+  header: {
+    alignItems: 'flex-start',
+    marginBottom: 32,
+  },
+  title: {
+    fontSize: 36,
+    fontWeight: '700',
+    color: '#000000',
+    marginBottom: 8,
+    letterSpacing: -0.4,
+  },
+  subtitle: {
+    fontSize: 16,
+    color: '#8E8E93',
+  },
+  form: {
+    width: '100%',
+    maxWidth: 400,
+  },
+  inputGroup: {
+    marginBottom: 20,
+  },
+  label: {
+    color: '#8E8E93',
+    fontSize: 13,
+    fontWeight: '500',
+    marginBottom: 8,
+    marginLeft: 2,
+  },
+  input: {
+    width: '100%',
+    borderRadius: 16,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    fontSize: 16,
+    backgroundColor: '#F2F2F7',
+    color: '#111111',
+  },
+  primaryButton: {
+    width: '100%',
+    backgroundColor: '#000000',
+    borderRadius: 30,
+    height: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  secondaryButton: {
+    width: '100%',
+    paddingVertical: 12,
+  },
+  primaryButtonText: {
+    color: '#FFFFFF',
+    textAlign: 'center',
+    fontWeight: '600',
+    fontSize: 16,
+  },
+  separatorRow: {
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  separatorText: {
+    color: '#8E8E93',
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  googleButton: {
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 30,
+    height: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#E5E5EA',
+    marginBottom: 8,
+  },
+  googleButtonContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  googleButtonText: {
+    color: '#000000',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  secondaryButtonText: {
+    color: '#8E8E93',
+    textAlign: 'center',
+    fontWeight: '500',
+    fontSize: 14,
+  },
+  secondaryButtonAccent: {
+    color: '#000000',
+    fontWeight: '600',
+  },
+  buttonDisabled: {
+    opacity: 0.6,
+  },
+});
+
+app/auth/callback.tsx
+import { useEffect } from "react";
+import { Text, View } from "react-native";
+import { useRouter } from "expo-router";
+
+export default function Callback() {
+  const router = useRouter();
+
+  useEffect(() => {
+    // Chờ 0.5s để Supabase kịp lấy session rồi về nhà
+    const timer = setTimeout(() => {
+      router.replace("/(tabs)");
+    }, 500);
+
+    return () => clearTimeout(timer);
+  }, [router]);
+
+  return (
+    <View
+      style={{
+        flex: 1,
+        justifyContent: "center",
+        alignItems: "center",
+        backgroundColor: "white",
+      }}
+    >
+      Đang xử lý đăng nhập...
+    </View>
+  );
+}
+
+lib/supabase.ts
+import { createClient } from '@supabase/supabase-js';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL!;
+const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
+
+if (!supabaseUrl || !supabaseAnonKey) {
+  throw new Error('Missing Supabase environment variables');
+}
+
+export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  auth: {
+    storage: AsyncStorage,
+    autoRefreshToken: true,
+    persistSession: true,
+    detectSessionInUrl: false,
+  },
+});
